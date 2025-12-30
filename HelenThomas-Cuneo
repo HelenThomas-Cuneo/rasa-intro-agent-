@@ -1,0 +1,221 @@
+# actions/actions.py
+from typing import Any, Text, Dict, List
+from rasa_sdk import Action, Tracker
+from rasa_sdk.executor import CollectingDispatcher
+
+class ActionIntroRasa(Action):
+    def name(self) -> Text:
+        return "action_intro_rasa"
+
+    def run(self, dispatcher: CollectingDispatcher,
+            tracker: Tracker,
+            domain: Dict[Text, Any]) -> List[Dict[Text, Any]]:
+
+        intro = (
+            "Rasa is the open-source framework for conversations that matter. "
+            "Fully private. Fully customizable. You design the flow. You own the intelligence."
+        )
+        dispatcher.utter_message(text=intro)
+        return []
+
+# data/nlu.yml
+version: "3.1"
+nlu:
+- intent: greet
+  examples: |
+    - hi
+    - hello
+    - hey there
+
+- intent: ask_intro
+  examples: |
+    - what is rasa?
+    - tell me about rasa
+    - explain rasa framework
+    - how does rasa work?
+
+# data/rules.yml
+version: "3.1"
+rules:
+- rule: Introduce Rasa
+  steps:
+  - intent: ask_intro
+  - action: action_intro_rasa
+
+- rule: Greet user
+  steps:
+  - intent: greet
+  - action: utter_greet
+
+# data/stories.yml
+version: "3.1"
+stories:
+- story: Greet and ask intro
+  steps:
+  - intent: greet
+  - action: utter_greet
+  - intent: ask_intro
+  - action: action_intro_rasa
+
+# domain.yml
+version: "3.1"
+intents:
+  - greet
+  - ask_intro
+
+responses:
+  utter_greet:
+    - text: "Hello. Would you like to hear about Rasa?"
+
+actions:
+  - action_intro_rasa
+
+# config.yml
+language: en
+pipeline:
+  - name: WhitespaceTokenizer
+  - name: CountVectorsFeaturizer
+  - name: DIETClassifier
+    epochs: 100
+  - name: FallbackClassifier
+    threshold: 0.3
+policies:
+  - name: MemoizationPolicy
+  - name: RulePolicy
+
+# endpoints.yml
+action_endpoint:
+  url: "http://localhost:5055/webhook"
+
+# credentials.yml
+rest:
+  # enable REST channel
+
+# .gitignore
+__pycache__/
+*.pyc
+.env
+.rasa/
+models/
+
+# .github/workflows/python-app.yml
+name: Rasa CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install rasa rasa-sdk
+
+    - name: Train Rasa Model
+      run: rasa train
+
+# Dockerfile
+FROM python:3.10-slim
+
+# Set working directory
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y gcc git && rm -rf /var/lib/apt/lists/*
+
+# Copy project files
+COPY . /app
+
+# Install Python dependencies
+RUN pip install --upgrade pip && \
+    pip install rasa rasa-sdk
+
+# Expose ports for Rasa shell and actions
+EXPOSE 5005 5055
+
+# Start both Rasa server and actions using supervisord
+RUN pip install supervisor
+COPY supervisord.conf /app/supervisord.conf
+
+CMD ["supervisord", "-c", "/app/supervisord.conf"]
+
+# supervisord.conf
+[supervisord]
+nodaemon=true
+
+[program:rasa]
+command=rasa run --enable-api --cors * --port 5005
+
+[program:actions]
+command=rasa run actions --port 5055
+
+# render.yaml
+services:
+  - type: web
+    name: rasa-intro-agent
+    env: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /
+    dockerfilePath: ./Dockerfile
+    buildCommand: docker build -t rasa-intro .
+    startCommand: docker run -p 5005:5005 -p 5055:5055 rasa-intro
+
+# README.md
+# Rasa Intro Agent
+This bot introduces the Rasa framework in a grounded tone.
+
+## Run Locally
+1. Install dependencies:
+```bash
+pip install rasa rasa-sdk
+```
+2. Train model:
+```bash
+rasa train
+```
+3. Run action server:
+```bash
+rasa run actions
+```
+4. Run bot shell:
+```bash
+rasa shell
+```
+
+Try asking:
+- "What is Rasa?"
+- "Tell me about the Rasa framework"
+
+## GitHub CI/CD
+This repo includes a GitHub Actions workflow to test Rasa model training on every push.
+
+## Run in Docker
+1. Build the image:
+```bash
+docker build -t rasa-intro .
+```
+2. Run the bot with actions:
+```bash
+docker run -p 5005:5005 -p 5055:5055 rasa-intro
+```
+
+## Deploy on Render
+1. Commit and push your code to GitHub.
+2. Go to https://dashboard.render.com and click **New Web Service**.
+3. Connect your repo and choose **Docker** as runtime.
+4. Use the included `render.yaml` to auto-configure.
+5. Click **Deploy**. Your bot will run with both Rasa and action server in one container.
